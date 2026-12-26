@@ -1,0 +1,302 @@
+{
+  "name": "KB_RAG_Ingestion",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ef7b1c84-cd91-453a-8ed6-cbb4e60145f5",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "04f1dd45-ac00-4a1c-8450-de0b551a90c4",
+              "leftValue": "={{ $json.name }}",
+              "rightValue": ".pdf",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        432,
+        0
+      ],
+      "id": "ea754dda-9bfa-423f-8a94-ec6e1e572043",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        608,
+        -16
+      ],
+      "id": "a0629142-f8f0-43ad-867f-cc7be2554203",
+      "name": "Download file",
+      "retryOnFail": true,
+      "credentials": {
+        "googleApi": {
+          "id": "ntkadWoTCHiz41xS",
+          "name": "Google Service Account account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const j = item.json || {};\n\n  // ابحثي عن النص المستخرج من Extract from PDF (أو حقول نصية شائعة)\n  let rawText =\n    j.text ??\n    j.data ??\n    j.content ??\n    (typeof j === 'string' ? j : '');\n\n  // احتياط: إذا في عنصر ما مرّ على Extract from File ولسا فيه binary نصي\n  if (!rawText && item.binary?.data) {\n    const buffer = await this.helpers.getBinaryDataBuffer(i, 'data');\n    rawText = buffer.toString('utf8');\n  }\n\n  if (!rawText) continue;\n\n  // لو طلع النص ككائن/مصفوفة من بعض نسخ العقد\n  if (Array.isArray(rawText)) {\n    rawText = rawText.join('\\n');\n  } else if (typeof rawText === 'object') {\n    rawText = JSON.stringify(rawText);\n  }\n\n  rawText = String(rawText);\n\n  let metadata = {};\n  let content = rawText;\n\n  const frontmatterMatch = rawText.match(/^---\\s*\\r?\\n([\\s\\S]*?)\\r?\\n---\\s*\\r?\\n?/);\n  if (frontmatterMatch) {\n    const yamlBlock = frontmatterMatch[1];\n    content = rawText.slice(frontmatterMatch[0].length);\n\n    for (const line of yamlBlock.split(/\\r?\\n/)) {\n      const idx = line.indexOf(':');\n      if (idx > -1) {\n        const key = line.slice(0, idx).trim();\n        const val = line.slice(idx + 1).trim().replace(/^[\"']|[\"']$/g, '');\n        metadata[key] = val;\n      }\n    }\n  }\n\n  // تنظيف خفيف للأسطر الفارغة الزائدة\n  content = content\n    .replace(/\\r\\n/g, '\\n')\n    .replace(/[ \\t]+\\n/g, '\\n')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n\n  const fileName =\n    j.fileName ||\n    j.name ||\n    item.binary?.data?.fileName ||\n    'academic_guide.pdf';\n\n  metadata.source_file = fileName;\n\n  results.push({\n    json: {\n      fileName,\n      metadata,\n      content,\n    },\n  });\n}\n\nreturn results;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1056,
+        -16
+      ],
+      "id": "60203de6-5d84-4f47-8b2b-83c59314a1ad",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": {
+          "__rl": true,
+          "mode": "list",
+          "value": "vector_store_key"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.4,
+      "position": [
+        1280,
+        0
+      ],
+      "id": "553338c5-2ed2-4bd9-a0f8-acb87ea4bda6",
+      "name": "Simple Vector Store"
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.content }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "course",
+                "value": "={{ $json.metadata.course }}"
+              },
+              {
+                "name": "type",
+                "value": "={{ $json.metadata.type }}"
+              },
+              {
+                "name": "status",
+                "value": "={{ $json.metadata.status }}"
+              },
+              {
+                "name": "source_file",
+                "value": "={{ $json.metadata.source_file }}"
+              }
+            ]
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        1504,
+        288
+      ],
+      "id": "adc2c27e-fcb6-45f2-b55b-2b53d81d3b61",
+      "name": "Default Data Loader"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1184,
+        208
+      ],
+      "id": "4957b1eb-5061-4e3d-b5e5-7090782159a0",
+      "name": "Embeddings Google Gemini",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yXf9g87qg2hCK8rJ",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "fileFolder",
+        "queryString": "academic_guide",
+        "filter": {},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        224,
+        0
+      ],
+      "id": "c737528a-0f76-4739-86dc-9094f1722210",
+      "name": "Search files and folders",
+      "credentials": {
+        "googleApi": {
+          "id": "ntkadWoTCHiz41xS",
+          "name": "Google Service Account account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        832,
+        -16
+      ],
+      "id": "f0f4a34d-db50-416f-8014-b029030168cf",
+      "name": "Extract from File"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Search files and folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Simple Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Simple Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Simple Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search files and folders": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "5ef25645-e4f7-499d-9c97-347e1a517416",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d45aea69e3e10eee8a9a39a9737c3927baa2c5dd2b2874fd69f45cfa2c11e4b6"
+  },
+  "nodeGroups": [],
+  "id": "11xhkuijyzoSUKQN",
+  "tags": []
+}
